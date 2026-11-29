@@ -17,6 +17,7 @@
 package com.irurueta.android.gl.curl
 
 import android.animation.ValueAnimator
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -34,6 +35,7 @@ import io.mockk.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.LooperMode
@@ -898,6 +900,348 @@ class CurlTextureViewTest {
         observer.onDrawFrame()
 
         verify { currentIndexChangedListener wasNot Called }
+    }
+
+    @Test
+    fun observer_onDrawFrameWhenAnimatedMidAnimation25Percent_keepsAnimatingWithFinitePosition() {
+        checkMidAnimation(0.25)
+    }
+
+    @Test
+    fun observer_onDrawFrameWhenAnimatedMidAnimation50Percent_keepsAnimatingWithFinitePosition() {
+        checkMidAnimation(0.5)
+    }
+
+    @Test
+    fun observer_onDrawFrameWhenAnimatedMidAnimation75Percent_keepsAnimatingWithFinitePosition() {
+        checkMidAnimation(0.75)
+    }
+
+    @Test
+    fun observer_onDrawFrameWhenAnimatedAndZeroDuration_finishesImmediately() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+
+        val observer: CurlRenderer.Observer? = view.getPrivateProperty("observer")
+        requireNotNull(observer)
+
+        // start time is in the future, so only the non-positive duration check can finish the
+        // animation (otherwise progress would be computed dividing by zero)
+        view.animationDurationTime = 0
+        view.setPrivateProperty("animate", true)
+        view.setPrivateProperty("animationStartTime", System.nanoTime() + 1_000_000_000L)
+
+        observer.onDrawFrame()
+
+        val animate: Boolean? = view.getPrivateProperty("animate")
+        requireNotNull(animate)
+        assertFalse(animate)
+        assertEquals(CurlTextureView.CURL_NONE, view.curlState)
+
+        val pos = pointerPosOf(view)
+        assertFalse(pos.x.isNaN())
+        assertFalse(pos.y.isNaN())
+    }
+
+    @Test
+    fun observer_onDrawFrameWhenAnimatedAndLongDuration_doesNotFinishEarly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+
+        val observer: CurlRenderer.Observer? = view.getPrivateProperty("observer")
+        requireNotNull(observer)
+
+        // durations above 2147 ms overflowed when converted to nanoseconds using Int arithmetic
+        view.animationDurationTime = 5000
+        view.setPrivateProperty("curlState", CurlTextureView.CURL_RIGHT)
+        view.setPrivateProperty("animate", true)
+        view.setPrivateProperty("animationSource", PointF(0.0f, 0.0f))
+        view.setPrivateProperty("animationTarget", PointF(100.0f, 0.0f))
+        view.setPrivateProperty("animationStartTime", System.nanoTime() - 1_000_000_000L)
+
+        observer.onDrawFrame()
+
+        val animate: Boolean? = view.getPrivateProperty("animate")
+        requireNotNull(animate)
+        assertTrue(animate)
+        assertEquals(CurlTextureView.CURL_RIGHT, view.curlState)
+    }
+
+    @Test
+    fun setCurlPos_whenNonFiniteInput_resetsPageCurlAndDoesNotThrow() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+
+        view.setPrivateProperty("curlState", CurlTextureView.CURL_RIGHT)
+
+        val pageCurl: CurlMesh? = view.getPrivateProperty("pageCurl")
+        requireNotNull(pageCurl)
+        val pageCurlSpy = spyk(pageCurl)
+        view.setPrivateProperty("pageCurl", pageCurlSpy)
+
+        view.callPrivateFunc("setCurlPos", PointF(Float.NaN, 0.0f), PointF(1.0f, 1.0f), 1.0)
+        view.callPrivateFunc("setCurlPos", PointF(0.0f, Float.POSITIVE_INFINITY), PointF(1.0f, 1.0f), 1.0)
+        view.callPrivateFunc("setCurlPos", PointF(0.0f, 0.0f), PointF(Float.NaN, 1.0f), 1.0)
+        view.callPrivateFunc("setCurlPos", PointF(0.0f, 0.0f), PointF(1.0f, Float.NaN), 1.0)
+        view.callPrivateFunc("setCurlPos", PointF(0.0f, 0.0f), PointF(1.0f, 1.0f), Double.NaN)
+
+        verify(exactly = 5) { pageCurlSpy.reset() }
+        verify(exactly = 0) { pageCurlSpy.curl(any(), any(), any()) }
+    }
+
+    @Test
+    fun setCurlPos_whenAnimating_postsRenderToNextDisplayFrame() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+        val viewSpy = spyk(view)
+
+        val actions = mutableListOf<Runnable>()
+        every { viewSpy.postOnAnimation(capture(actions)) } just Runs
+        every { viewSpy.requestRender() } just Runs
+
+        viewSpy.setPrivateProperty("animate", true)
+        viewSpy.setPrivateProperty("curlState", CurlTextureView.CURL_RIGHT)
+
+        viewSpy.callPrivateFunc("setCurlPos", PointF(Float.NaN, 0.0f), PointF(1.0f, 1.0f), 1.0)
+
+        // render is not requested synchronously, but deferred to the next display frame
+        verify(exactly = 1) { viewSpy.postOnAnimation(any()) }
+        verify(exactly = 0) { viewSpy.requestRender() }
+
+        // once the display frame arrives, render is requested
+        actions.single().run()
+        verify(exactly = 1) { viewSpy.requestRender() }
+    }
+
+    @Test
+    fun setCurlPos_whenNotAnimating_requestsRenderImmediately() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+        val viewSpy = spyk(view)
+
+        every { viewSpy.postOnAnimation(any()) } just Runs
+        every { viewSpy.requestRender() } just Runs
+
+        viewSpy.setPrivateProperty("animate", false)
+        viewSpy.setPrivateProperty("curlState", CurlTextureView.CURL_RIGHT)
+
+        viewSpy.callPrivateFunc("setCurlPos", PointF(Float.NaN, 0.0f), PointF(1.0f, 1.0f), 1.0)
+
+        verify(exactly = 1) { viewSpy.requestRender() }
+        verify(exactly = 0) { viewSpy.postOnAnimation(any()) }
+    }
+
+    @Test
+    fun setCurlPos_whenAnimatingAndFiniteValues_postsRenderToNextDisplayFrame() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+        val viewSpy = spyk(view)
+
+        every { viewSpy.postOnAnimation(any()) } just Runs
+        every { viewSpy.requestRender() } just Runs
+
+        viewSpy.setPrivateProperty("animate", true)
+        // no curl state, so values go straight to the curl mesh
+        viewSpy.callPrivateFunc("setCurlPos", PointF(10.0f, 10.0f), PointF(1.0f, 1.0f), 1.0)
+
+        verify(exactly = 1) { viewSpy.postOnAnimation(any()) }
+        verify(exactly = 0) { viewSpy.requestRender() }
+    }
+
+    @Test
+    @LooperMode(LooperMode.Mode.PAUSED)
+    fun observer_onDrawFrameWhenAnimationFinished_postsFinalRenderToNextDisplayFrame() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val view = CurlTextureView(activity)
+        activity.setContentView(view)
+
+        val looper = Shadows.shadowOf(Looper.getMainLooper())
+        looper.idle()
+
+        val observer: CurlRenderer.Observer? = view.getPrivateProperty("observer")
+        requireNotNull(observer)
+
+        view.animationDurationTime = 0
+        view.setPrivateProperty("animate", true)
+        view.setPrivateProperty("animationStartTime", System.nanoTime())
+
+        observer.onDrawFrame()
+
+        val animate: Boolean? = view.getPrivateProperty("animate")
+        requireNotNull(animate)
+        assertFalse(animate)
+
+        // a display frame callback has been scheduled to render the final frame
+        assertFalse(looper.isIdle)
+        looper.idle()
+    }
+
+    @Test
+    fun handleTouchUp_whenAnimating_doesNotRestartAnimation() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+
+        view.setPrivateProperty("curlState", CurlTextureView.CURL_RIGHT)
+        view.setPrivateProperty("animate", true)
+        view.setPrivateProperty("animationStartTime", 123L)
+
+        val event = mockk<MotionEvent>(relaxed = true)
+        view.callPrivateFunc("handleTouchUp", event)
+
+        val animationStartTime: Long? = view.getPrivateProperty("animationStartTime")
+        assertEquals(123L, animationStartTime)
+        verify { event wasNot Called }
+    }
+
+    @Test
+    fun handleTouchUp_whenCatchUpAnimatorRunning_cancelsItAndStartsFromDisplayedPosition() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+
+        val curlAnimator = mockk<ValueAnimator>()
+        every { curlAnimator.isRunning }.returns(true)
+        justRun { curlAnimator.cancel() }
+        view.setPrivateProperty("curlAnimator", curlAnimator)
+
+        view.setPrivateProperty("curlState", CurlTextureView.CURL_RIGHT)
+        view.setPrivateProperty("displayedX", 30.0f)
+        view.setPrivateProperty("displayedY", 40.0f)
+
+        val event = mockk<MotionEvent>()
+        every { event.x }.returns(300.0f)
+        every { event.y }.returns(400.0f)
+        every { event.pressure }.returns(1.0f)
+
+        view.callPrivateFunc("handleTouchUp", event)
+
+        verify(exactly = 1) { curlAnimator.cancel() }
+
+        val animate: Boolean? = view.getPrivateProperty("animate")
+        requireNotNull(animate)
+        assertTrue(animate)
+
+        // animation starts at displayed position (translated by the renderer), not at touch position
+        val curlRenderer: CurlRenderer? = view.getPrivateProperty("curlRenderer")
+        requireNotNull(curlRenderer)
+        val expected = PointF(30.0f, 40.0f)
+        curlRenderer.translate(expected)
+        val touch = PointF(300.0f, 400.0f)
+        curlRenderer.translate(touch)
+
+        val animationSource: PointF? = view.getPrivateProperty("animationSource")
+        requireNotNull(animationSource)
+        assertEquals(expected.x, animationSource.x, 0.0f)
+        assertEquals(expected.y, animationSource.y, 0.0f)
+    }
+
+    @Test
+    fun handleTouchUp_whenCatchUpAnimatorNotRunning_startsFromTouchPosition() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+
+        val curlAnimator = mockk<ValueAnimator>()
+        every { curlAnimator.isRunning }.returns(false)
+        view.setPrivateProperty("curlAnimator", curlAnimator)
+
+        view.setPrivateProperty("curlState", CurlTextureView.CURL_RIGHT)
+        view.setPrivateProperty("displayedX", 30.0f)
+        view.setPrivateProperty("displayedY", 40.0f)
+
+        val event = mockk<MotionEvent>()
+        every { event.x }.returns(300.0f)
+        every { event.y }.returns(400.0f)
+        every { event.pressure }.returns(1.0f)
+
+        view.callPrivateFunc("handleTouchUp", event)
+
+        verify(exactly = 0) { curlAnimator.cancel() }
+
+        val curlRenderer: CurlRenderer? = view.getPrivateProperty("curlRenderer")
+        requireNotNull(curlRenderer)
+        val touch = PointF(300.0f, 400.0f)
+        curlRenderer.translate(touch)
+
+        val animationSource: PointF? = view.getPrivateProperty("animationSource")
+        requireNotNull(animationSource)
+        assertEquals(touch.x, animationSource.x, 0.0f)
+        assertEquals(touch.y, animationSource.y, 0.0f)
+    }
+
+    @Test
+    fun gestureDetector_onScrollWhenAnimating_defersGesture() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+
+        view.setPrivateProperty("animate", true)
+
+        val gestureDetector: GestureDetector? = view.getPrivateProperty("gestureDetector")
+        requireNotNull(gestureDetector)
+
+        val gestureDetectorListenerField = GestureDetector::class.java.getDeclaredField("mListener")
+        gestureDetectorListenerField.isAccessible = true
+        val gestureDetectorListener =
+            gestureDetectorListenerField.get(gestureDetector) as GestureDetector.SimpleOnGestureListener
+
+        val scrollingField = gestureDetectorListener::class.java.getDeclaredField("scrolling")
+        scrollingField.isAccessible = true
+
+        val e1 = mockk<MotionEvent>(relaxed = true)
+        val e2 = mockk<MotionEvent>(relaxed = true)
+        assertTrue(gestureDetectorListener.onScroll(e1, e2, 1.0f, 2.0f))
+
+        // gesture has not started, so that it starts once touch up animation finishes
+        assertFalse(scrollingField.getBoolean(gestureDetectorListener))
+        verify { e1 wasNot Called }
+        verify { e2 wasNot Called }
+    }
+
+    private fun checkMidAnimation(fraction: Double) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+
+        val observer: CurlRenderer.Observer? = view.getPrivateProperty("observer")
+        requireNotNull(observer)
+
+        val source = PointF(10.0f, 20.0f)
+        val target = PointF(110.0f, 60.0f)
+
+        view.animationDurationTime = ANIMATION_DURATION_MILLIS
+        val durationNanos = ANIMATION_DURATION_MILLIS.toLong() * 1_000_000L
+
+        view.setPrivateProperty("curlState", CurlTextureView.CURL_RIGHT)
+        view.setPrivateProperty("animate", true)
+        view.setPrivateProperty("animationSource", source)
+        view.setPrivateProperty("animationTarget", target)
+        view.setPrivateProperty(
+            "animationStartTime",
+            System.nanoTime() - (durationNanos * fraction).toLong()
+        )
+
+        observer.onDrawFrame()
+
+        val animate: Boolean? = view.getPrivateProperty("animate")
+        requireNotNull(animate)
+        assertTrue(animate)
+
+        val pos = pointerPosOf(view)
+        assertTrue(pos.x.isFinite())
+        assertTrue(pos.y.isFinite())
+
+        // expected progress follows the easing used by the view: 1 - t^3 * (3 - 2t), t = 1 - fraction
+        val t = 1.0 - fraction
+        val progress = (1.0 - t * t * t * (3.0 - 2.0 * t)).toFloat()
+        val expectedX = source.x + (target.x - source.x) * progress
+        val expectedY = source.y + (target.y - source.y) * progress
+        assertEquals(expectedX, pos.x, 0.02f * (target.x - source.x))
+        assertEquals(expectedY, pos.y, 0.02f * (target.y - source.y))
+    }
+
+    private fun pointerPosOf(view: CurlTextureView): PointF {
+        val pointerPos: Any? = view.getPrivateProperty("pointerPos")
+        requireNotNull(pointerPos)
+        val field = pointerPos.javaClass.getDeclaredField("pos")
+        field.isAccessible = true
+        return field.get(pointerPos) as PointF
     }
 
     @Test

@@ -2,6 +2,11 @@
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
+== Unreleased
+
+* 🐛 The previous page now appears in the left margin immediately after a forward flip (fixed touch-up animation time
+  units, overflow for long durations, zero duration, non-finite curl input and paced rendering of the final frame).
+
 == 1.1.7
 
 * 📝 New documentation site, with usage guides and code examples.

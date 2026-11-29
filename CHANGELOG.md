@@ -7,6 +7,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-29
+
+### Fixed
+
+- The previous page now appears in the left margin immediately after a forward flip. The touch-up animation mixed
+  nanoseconds and milliseconds, which made the curl position invalid. Also fixed the millisecond to nanosecond overflow
+  for long animation durations, handling of a zero animation duration, non-finite curl input, and paced rendering of the
+  final frame in `CurlTextureView` and `CurlGLSurfaceView`.
+- Lifting the finger during a quick flick no longer lets the catch-up animation compete with the touch-up animation:
+  the touch-up animation now starts from the displayed curl position, and a gesture started while a curl is still
+  finishing waits for it to end.
+
+### Changed
+
+- Updated `irurueta-android-glutils` to 1.2.0.
+- Updated Kotlin to 2.4.21 and Material to 1.14.0.
+- Updated Android Gradle Plugin to 9.5.3, Gradle to 9.9.3, Compose BOM (sample app) to 2026.11.01 and Antora (docs) to
+  3.2.3.
+
 ## [1.1.7] - 2026-11-21
 
 ### Added
@@ -93,7 +112,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Initial release: `CurlTextureView` and `CurlGLSurfaceView` page curl views, and a demo application.
 
-[Unreleased]: https://github.com/albertoirurueta/irurueta-android-gl-curl/compare/1.1.7...develop
+[Unreleased]: https://github.com/albertoirurueta/irurueta-android-gl-curl/compare/1.2.0...develop
+[1.2.0]: https://github.com/albertoirurueta/irurueta-android-gl-curl/compare/1.1.7...1.2.0
 [1.1.7]: https://github.com/albertoirurueta/irurueta-android-gl-curl/compare/1.1.6...1.1.7
 [1.1.6]: https://github.com/albertoirurueta/irurueta-android-gl-curl/compare/1.1.5...1.1.6
 [1.1.5]: https://github.com/albertoirurueta/irurueta-android-gl-curl/compare/1.1.4...1.1.5

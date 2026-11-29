@@ -12,14 +12,19 @@ plugins {
 
 android {
     namespace = "com.irurueta.android.gl.curl.app"
-    compileSdk = 36
+    compileSdk {
+        // Compose BOM 2026.11.01 requires compiling against API 37.1 or later
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.irurueta.android.gl.curl.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.1.7"
+        versionCode = 6
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -97,6 +102,17 @@ sonar {
             listOf("build/test-results/testDebugUnitTest",
                 "build/outputs/androidTest-results/connected/debug"))
         property("sonar.android.lint.report", "build/reports/lint-results-debug.xml")
+    }
+}
+
+dokka {
+    dokkaSourceSets.configureEach {
+        // Dokka 2.3 sees AGP's "release" variant as a second source set over the same files as "androidJvm",
+        // which fails its pre-generation check (https://github.com/Kotlin/dokka/issues/3701). Document the
+        // sources once, through "androidJvm".
+        if (name == "release") {
+            suppress.set(true)
+        }
     }
 }
 

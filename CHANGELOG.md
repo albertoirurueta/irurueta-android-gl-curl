@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Updated `irurueta-android-glutils` to 1.2.0.
+- Updated Android Gradle Plugin to 9.5.3, Gradle to 9.9.3, Compose BOM (sample app) to 2026.11.01 and Antora (docs) to
+  3.2.3.
+
 ## [1.1.7] - 2026-11-21
 
 ### Added

@@ -12,7 +12,7 @@
   "dependencies": {
     "@djencks/asciidoctor-mathjax": "0.0.9",
     "@sntke/antora-mermaid-extension": "0.0.13",
-    "antora": "3.2.2",
+    "antora": "3.2.3",
     "pagefind": "1.6.0"
   },
   "private": true,

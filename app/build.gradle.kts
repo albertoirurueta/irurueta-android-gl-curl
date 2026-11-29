@@ -12,7 +12,12 @@ plugins {
 
 android {
     namespace = "com.irurueta.android.gl.curl.app"
-    compileSdk = 36
+    compileSdk {
+        // Compose BOM 2026.11.01 requires compiling against API 37.1 or later
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.irurueta.android.gl.curl.app"

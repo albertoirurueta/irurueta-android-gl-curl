@@ -9,7 +9,7 @@ plugins {
     alias(libs.plugins.publish)
 }
 
-val libraryVersion = "1.2.0"
+val libraryVersion = "1.3.0-SNAPSHOT"
 
 android {
     namespace = "com.irurueta.android.gl.curl"

@@ -925,9 +925,11 @@ class CurlTextureViewTest {
         val observer: CurlRenderer.Observer? = view.getPrivateProperty("observer")
         requireNotNull(observer)
 
+        // start time is in the future, so only the non-positive duration check can finish the
+        // animation (otherwise progress would be computed dividing by zero)
         view.animationDurationTime = 0
         view.setPrivateProperty("animate", true)
-        view.setPrivateProperty("animationStartTime", System.nanoTime())
+        view.setPrivateProperty("animationStartTime", System.nanoTime() + 1_000_000_000L)
 
         observer.onDrawFrame()
 
@@ -1074,6 +1076,125 @@ class CurlTextureViewTest {
         looper.idle()
     }
 
+    @Test
+    fun handleTouchUp_whenAnimating_doesNotRestartAnimation() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+
+        view.setPrivateProperty("curlState", CurlTextureView.CURL_RIGHT)
+        view.setPrivateProperty("animate", true)
+        view.setPrivateProperty("animationStartTime", 123L)
+
+        val event = mockk<MotionEvent>(relaxed = true)
+        view.callPrivateFunc("handleTouchUp", event)
+
+        val animationStartTime: Long? = view.getPrivateProperty("animationStartTime")
+        assertEquals(123L, animationStartTime)
+        verify { event wasNot Called }
+    }
+
+    @Test
+    fun handleTouchUp_whenCatchUpAnimatorRunning_cancelsItAndStartsFromDisplayedPosition() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+
+        val curlAnimator = mockk<ValueAnimator>()
+        every { curlAnimator.isRunning }.returns(true)
+        justRun { curlAnimator.cancel() }
+        view.setPrivateProperty("curlAnimator", curlAnimator)
+
+        view.setPrivateProperty("curlState", CurlTextureView.CURL_RIGHT)
+        view.setPrivateProperty("displayedX", 30.0f)
+        view.setPrivateProperty("displayedY", 40.0f)
+
+        val event = mockk<MotionEvent>()
+        every { event.x }.returns(300.0f)
+        every { event.y }.returns(400.0f)
+        every { event.pressure }.returns(1.0f)
+
+        view.callPrivateFunc("handleTouchUp", event)
+
+        verify(exactly = 1) { curlAnimator.cancel() }
+
+        val animate: Boolean? = view.getPrivateProperty("animate")
+        requireNotNull(animate)
+        assertTrue(animate)
+
+        // animation starts at displayed position (translated by the renderer), not at touch position
+        val curlRenderer: CurlRenderer? = view.getPrivateProperty("curlRenderer")
+        requireNotNull(curlRenderer)
+        val expected = PointF(30.0f, 40.0f)
+        curlRenderer.translate(expected)
+        val touch = PointF(300.0f, 400.0f)
+        curlRenderer.translate(touch)
+
+        val animationSource: PointF? = view.getPrivateProperty("animationSource")
+        requireNotNull(animationSource)
+        assertEquals(expected.x, animationSource.x, 0.0f)
+        assertEquals(expected.y, animationSource.y, 0.0f)
+    }
+
+    @Test
+    fun handleTouchUp_whenCatchUpAnimatorNotRunning_startsFromTouchPosition() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+
+        val curlAnimator = mockk<ValueAnimator>()
+        every { curlAnimator.isRunning }.returns(false)
+        view.setPrivateProperty("curlAnimator", curlAnimator)
+
+        view.setPrivateProperty("curlState", CurlTextureView.CURL_RIGHT)
+        view.setPrivateProperty("displayedX", 30.0f)
+        view.setPrivateProperty("displayedY", 40.0f)
+
+        val event = mockk<MotionEvent>()
+        every { event.x }.returns(300.0f)
+        every { event.y }.returns(400.0f)
+        every { event.pressure }.returns(1.0f)
+
+        view.callPrivateFunc("handleTouchUp", event)
+
+        verify(exactly = 0) { curlAnimator.cancel() }
+
+        val curlRenderer: CurlRenderer? = view.getPrivateProperty("curlRenderer")
+        requireNotNull(curlRenderer)
+        val touch = PointF(300.0f, 400.0f)
+        curlRenderer.translate(touch)
+
+        val animationSource: PointF? = view.getPrivateProperty("animationSource")
+        requireNotNull(animationSource)
+        assertEquals(touch.x, animationSource.x, 0.0f)
+        assertEquals(touch.y, animationSource.y, 0.0f)
+    }
+
+    @Test
+    fun gestureDetector_onScrollWhenAnimating_defersGesture() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlTextureView(context)
+
+        view.setPrivateProperty("animate", true)
+
+        val gestureDetector: GestureDetector? = view.getPrivateProperty("gestureDetector")
+        requireNotNull(gestureDetector)
+
+        val gestureDetectorListenerField = GestureDetector::class.java.getDeclaredField("mListener")
+        gestureDetectorListenerField.isAccessible = true
+        val gestureDetectorListener =
+            gestureDetectorListenerField.get(gestureDetector) as GestureDetector.SimpleOnGestureListener
+
+        val scrollingField = gestureDetectorListener::class.java.getDeclaredField("scrolling")
+        scrollingField.isAccessible = true
+
+        val e1 = mockk<MotionEvent>(relaxed = true)
+        val e2 = mockk<MotionEvent>(relaxed = true)
+        assertTrue(gestureDetectorListener.onScroll(e1, e2, 1.0f, 2.0f))
+
+        // gesture has not started, so that it starts once touch up animation finishes
+        assertFalse(scrollingField.getBoolean(gestureDetectorListener))
+        verify { e1 wasNot Called }
+        verify { e2 wasNot Called }
+    }
+
     private fun checkMidAnimation(fraction: Double) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val view = CurlTextureView(context)
@@ -1105,8 +1226,14 @@ class CurlTextureViewTest {
         val pos = pointerPosOf(view)
         assertTrue(pos.x.isFinite())
         assertTrue(pos.y.isFinite())
-        assertTrue(pos.x >= source.x && pos.x <= target.x)
-        assertTrue(pos.y >= source.y && pos.y <= target.y)
+
+        // expected progress follows the easing used by the view: 1 - t^3 * (3 - 2t), t = 1 - fraction
+        val t = 1.0 - fraction
+        val progress = (1.0 - t * t * t * (3.0 - 2.0 * t)).toFloat()
+        val expectedX = source.x + (target.x - source.x) * progress
+        val expectedY = source.y + (target.y - source.y) * progress
+        assertEquals(expectedX, pos.x, 0.02f * (target.x - source.x))
+        assertEquals(expectedY, pos.y, 0.02f * (target.y - source.y))
     }
 
     private fun pointerPosOf(view: CurlTextureView): PointF {

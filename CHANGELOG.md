@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   nanoseconds and milliseconds, which made the curl position invalid. Also fixed the millisecond to nanosecond overflow
   for long animation durations, handling of a zero animation duration, non-finite curl input, and paced rendering of the
   final frame in `CurlTextureView` and `CurlGLSurfaceView`.
+- Lifting the finger during a quick flick no longer lets the catch-up animation compete with the touch-up animation:
+  the touch-up animation now starts from the displayed curl position, and a gesture started while a curl is still
+  finishing waits for it to end.
 
 ### Changed
 

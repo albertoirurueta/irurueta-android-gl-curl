@@ -49,6 +49,7 @@ class CurlTextureView @JvmOverloads constructor(
      * Indicates whether a curl animation needs to be performed or is being done when
      * finger action up touch event is received.
      */
+    @Volatile
     private var animate: Boolean = false
 
     /**
@@ -179,6 +180,18 @@ class CurlTextureView @JvmOverloads constructor(
     private var scrollP: Float = 0.0f
 
     /**
+     * Horizontal coordinate, in view pixels, of the curl position last set from the UI thread.
+     * While the catch-up animation started on first scroll is running, this lags behind the
+     * touch position, and is the position actually being displayed.
+     */
+    private var displayedX: Float = 0.0f
+
+    /**
+     * Vertical coordinate, in view pixels, of the curl position last set from the UI thread.
+     */
+    private var displayedY: Float = 0.0f
+
+    /**
      * Observer for renderer.
      * Tells the renderer the position where curl must be located and
      * which pages to use to pick proper textures for rendering.
@@ -189,7 +202,7 @@ class CurlTextureView @JvmOverloads constructor(
          * If an animation is in place (because the user raised his finger),
          * further renders are requested until animation finishes.
          *
-         * Animation progress is clamped to the [0, 1] range, and an animation whose
+         * Animation progress is clamped to the `0..1` range, and an animation whose
          * duration is not positive finishes immediately on the current frame.
          */
         override fun onDrawFrame() {
@@ -681,7 +694,29 @@ class CurlTextureView @JvmOverloads constructor(
      * @param event a touch event.
      */
     private fun handleTouchUp(event: MotionEvent) {
-        updateLastCurlPos(event.x, event.y, event.pressure, null)
+        if (animate) {
+            // a touch up animation is already finishing a curl. It must not be restarted.
+            return
+        }
+
+        val animator = curlAnimator
+        if (animator != null && animator.isRunning) {
+            // catch-up animation is still running, so that displayed curl lags behind the
+            // touch position. Stop it so that it does not compete with touch up animation, and
+            // start touch up animation from the position being displayed to avoid a jump.
+            val sourceX = displayedX
+            val sourceY = displayedY
+            animator.cancel()
+            // touch position decides the side where the animation ends...
+            updateLastCurlPos(event.x, event.y, event.pressure, null)
+            if (animate) {
+                // ...but the animation starts where the curl is being displayed
+                animationSource.set(sourceX, sourceY)
+                curlRenderer?.translate(animationSource)
+            }
+        } else {
+            updateLastCurlPos(event.x, event.y, event.pressure, null)
+        }
     }
 
     /**
@@ -917,6 +952,9 @@ class CurlTextureView @JvmOverloads constructor(
      * @param pressure pointer pressure (only available for some touch pointers).
      */
     private fun updateCurlPos(x: Float, y: Float, pressure: Float = 0.0f) {
+        displayedX = x
+        displayedY = y
+
         // Store pointer position.
         pointerPos.pos.set(x, y)
         curlRenderer?.translate(pointerPos.pos)
@@ -1050,6 +1088,12 @@ class CurlTextureView @JvmOverloads constructor(
                     }
 
                     private fun handleScroll(e1: MotionEvent?, e2: MotionEvent): Boolean {
+                        if (animate) {
+                            // touch up animation of a previous gesture is still finishing its
+                            // curl. Wait until it ends so that both do not compete.
+                            return true
+                        }
+
                         if (!scrolling && e1 != null) {
                             // this is the first scroll event
                             handleFirstScrollEvent(e1)

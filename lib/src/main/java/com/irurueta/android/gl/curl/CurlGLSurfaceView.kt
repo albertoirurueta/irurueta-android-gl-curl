@@ -187,8 +187,11 @@ class CurlGLSurfaceView @JvmOverloads constructor(
     private val observer = object : CurlRenderer.Observer {
         /**
          * Draws a single frame.
-         * If an animation is in place (because the user raised his finder),
+         * If an animation is in place (because the user raised his finger),
          * further renders are requested until animation finishes.
+         *
+         * Animation progress is clamped to the [0, 1] range, and an animation whose
+         * duration is not positive finishes immediately on the current frame.
          */
         override fun onDrawFrame() {
             val renderer = curlRenderer ?: return
@@ -212,7 +215,8 @@ class CurlGLSurfaceView @JvmOverloads constructor(
             val targetIndex = this@CurlGLSurfaceView.targetIndex
 
             val currentTime = System.nanoTime()
-            if (currentTime >= animationStartTime + millisToNanos(animationDurationTime)) {
+            val durationNanos = millisToNanos(animationDurationTime)
+            if (durationNanos <= 0L || currentTime >= animationStartTime + durationNanos) {
                 // If animation is done
                 if (animationTargetEvent == SET_CURL_TO_RIGHT) {
                     // Switch curled page to right.
@@ -261,10 +265,12 @@ class CurlGLSurfaceView @JvmOverloads constructor(
                     updatePages()
                 }
                 requestRender()
+                // Ensure the frame containing the swapped pages is produced after the loop stops.
+                postOnAnimation { requestRender() }
             } else {
                 pointerPos.pos.set(animationSource)
-                var t =
-                    1.0f - (currentTime - animationStartTime).toFloat() / animationDurationTime.toFloat()
+                var t = (1.0f - (currentTime - animationStartTime).toFloat() / durationNanos.toFloat())
+                    .coerceIn(0.0f, 1.0f)
                 t = 1.0f - (t * t * t * (3.0f - 2.0f * t))
                 pointerPos.pos.x += (animationTarget.x - animationSource.x) * t
                 pointerPos.pos.y += (animationTarget.y - animationSource.y) * t
@@ -1219,11 +1225,24 @@ class CurlGLSurfaceView @JvmOverloads constructor(
     /**
      * Sets pageCurl curl position.
      *
+     * If curl position, curl direction or radius are not finite values, the page curl
+     * is reset and the given values are ignored.
+     *
      * @param curlPos curl position.
      * @param curlDir curl direction.
      * @param radius curl radius.
      */
     private fun setCurlPos(curlPos: PointF, curlDir: PointF, radius: Double) {
+        // Non-finite values must never reach the mesh.
+        if (!curlPos.x.isFinite() || !curlPos.y.isFinite()
+            || !curlDir.x.isFinite() || !curlDir.y.isFinite()
+            || !radius.isFinite()
+        ) {
+            pageCurl?.reset()
+            requestRenderPaced()
+            return
+        }
+
         // First reposition curl so that page doesn't 'rip off' from book.
         if (curlState == CURL_RIGHT
             || (curlState == CURL_LEFT && viewMode == SHOW_ONE_PAGE)
@@ -1231,7 +1250,7 @@ class CurlGLSurfaceView @JvmOverloads constructor(
             val pageRect = curlRenderer?.getPageRect(CurlRenderer.PAGE_RIGHT) ?: return
             if (curlPos.x >= pageRect.right) {
                 pageCurl?.reset()
-                requestRender()
+                requestRenderPaced()
                 return
             }
             if (curlPos.x < pageRect.left) {
@@ -1252,7 +1271,7 @@ class CurlGLSurfaceView @JvmOverloads constructor(
             val pageRect = curlRenderer?.getPageRect(CurlRenderer.PAGE_LEFT) ?: return
             if (curlPos.x <= pageRect.left) {
                 pageCurl?.reset()
-                requestRender()
+                requestRenderPaced()
                 return
             }
             if (curlPos.x > pageRect.right) {
@@ -1281,7 +1300,23 @@ class CurlGLSurfaceView @JvmOverloads constructor(
             pageCurl?.reset()
         }
 
-        requestRender()
+        requestRenderPaced()
+    }
+
+    /**
+     * Requests a render, pacing it to the display when a touch up animation is in progress.
+     *
+     * While animating, the render is posted to the next display frame (animation callback), which
+     * is safe to call from the GL thread and avoids rendering faster than the display refresh.
+     * Otherwise (i.e. while dragging) render is requested immediately so that curl follows the
+     * pointer without delay.
+     */
+    private fun requestRenderPaced() {
+        if (animate) {
+            postOnAnimation { requestRender() }
+        } else {
+            requestRender()
+        }
     }
 
     /**
@@ -1670,7 +1705,7 @@ class CurlGLSurfaceView @JvmOverloads constructor(
         /**
          * Value to convert milliseconds to nanoseconds
          */
-        private const val MILLIS_TO_NANOS = 1000000
+        private const val MILLIS_TO_NANOS = 1_000_000L
 
         /**
          * Converts milliseconds to nanoseconds.
@@ -1679,7 +1714,7 @@ class CurlGLSurfaceView @JvmOverloads constructor(
          * @return converted value expressed in nanoseconds.
          */
         private fun millisToNanos(millis: Int): Long {
-            return (millis * MILLIS_TO_NANOS).toLong()
+            return millis.toLong() * MILLIS_TO_NANOS
         }
     }
 

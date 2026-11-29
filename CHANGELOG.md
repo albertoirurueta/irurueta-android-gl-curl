@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The previous page now appears in the left margin immediately after a forward flip. The touch-up animation mixed
+  nanoseconds and milliseconds, which made the curl position invalid. Also fixed the millisecond to nanosecond overflow
+  for long animation durations, handling of a zero animation duration, non-finite curl input, and paced rendering of the
+  final frame in `CurlTextureView` and `CurlGLSurfaceView`.
+
 ### Changed
 
 - Updated `irurueta-android-glutils` to 1.2.0.

@@ -17,6 +17,7 @@
 package com.irurueta.android.gl.curl
 
 import android.animation.ValueAnimator
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -38,6 +39,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.LooperMode
@@ -5342,6 +5344,201 @@ class CurlGLSurfaceViewTest {
         view.callPrivateFunc("updatePages", null, null)
 
         verify(exactly = 2) { curlRendererSpy.addCurlMesh(any()) }
+    }
+
+    @Test
+    fun observer_onDrawFrameWhenAnimatedMidAnimation25Percent_keepsPointerPositionFinite() {
+        checkMidAnimation(ANIMATION_DURATION_MILLIS, 0.25)
+    }
+
+    @Test
+    fun observer_onDrawFrameWhenAnimatedMidAnimation50Percent_keepsPointerPositionFinite() {
+        checkMidAnimation(ANIMATION_DURATION_MILLIS, 0.5)
+    }
+
+    @Test
+    fun observer_onDrawFrameWhenAnimatedMidAnimation75Percent_keepsPointerPositionFinite() {
+        checkMidAnimation(ANIMATION_DURATION_MILLIS, 0.75)
+    }
+
+    @Test
+    fun observer_onDrawFrameWhenAnimatedLongDuration_doesNotFinishEarly() {
+        // durations above 2147 ms overflowed when converted to nanoseconds using Int arithmetic
+        checkMidAnimation(5000, 0.5)
+    }
+
+    @Test
+    fun observer_onDrawFrameWhenAnimatedAndZeroDuration_finishesImmediately() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlGLSurfaceView(context)
+
+        val observer: CurlRenderer.Observer? = view.getPrivateProperty("observer")
+        requireNotNull(observer)
+
+        view.animationDurationTime = 0
+        view.setPrivateProperty("animate", true)
+        view.setPrivateProperty("curlState", CurlGLSurfaceView.CURL_RIGHT)
+        view.setPrivateProperty("animationStartTime", System.nanoTime())
+
+        observer.onDrawFrame()
+
+        val animate: Boolean? = view.getPrivateProperty("animate")
+        requireNotNull(animate)
+        assertFalse(animate)
+        assertEquals(CurlGLSurfaceView.CURL_NONE, view.curlState)
+
+        val x = pointerPosition(view).x
+        assertFalse(x.isNaN())
+    }
+
+    @Test
+    fun observer_onDrawFrameWhenAnimatedAndNonFiniteSource_resetsMeshAndDoesNotCurl() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlGLSurfaceView(context)
+
+        val observer: CurlRenderer.Observer? = view.getPrivateProperty("observer")
+        requireNotNull(observer)
+
+        val pageCurl = mockk<CurlMesh>(relaxed = true)
+        view.setPrivateProperty("pageCurl", pageCurl)
+
+        view.animationDurationTime = ANIMATION_DURATION_MILLIS
+        view.setPrivateProperty("animate", true)
+        view.setPrivateProperty("curlState", CurlGLSurfaceView.CURL_RIGHT)
+        view.setPrivateProperty("animationSource", PointF(Float.NaN, Float.NaN))
+        view.setPrivateProperty("animationTarget", PointF(100.0f, 0.0f))
+        view.setPrivateProperty(
+            "animationStartTime",
+            System.nanoTime() - ANIMATION_DURATION_MILLIS * 1_000_000L / 2
+        )
+
+        observer.onDrawFrame()
+
+        verify(atLeast = 1) { pageCurl.reset() }
+        verify(exactly = 0) { pageCurl.curl(any(), any(), any()) }
+    }
+
+    private fun pointerPosition(view: CurlGLSurfaceView): PointF {
+        val pointerPos: Any? = view.getPrivateProperty("pointerPos")
+        requireNotNull(pointerPos)
+        return pointerPos.javaClass.getMethod("getPos").invoke(pointerPos) as PointF
+    }
+
+    @Test
+    fun setCurlPos_whenAnimating_postsRenderToNextDisplayFrame() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlGLSurfaceView(context)
+        val viewSpy = spyk(view)
+
+        val actions = mutableListOf<Runnable>()
+        every { viewSpy.postOnAnimation(capture(actions)) } just Runs
+        every { viewSpy.requestRender() } just Runs
+
+        viewSpy.setPrivateProperty("animate", true)
+        viewSpy.setPrivateProperty("curlState", CurlGLSurfaceView.CURL_RIGHT)
+
+        viewSpy.callPrivateFunc("setCurlPos", PointF(Float.NaN, 0.0f), PointF(1.0f, 1.0f), 1.0)
+
+        // render is not requested synchronously, but deferred to the next display frame
+        verify(exactly = 1) { viewSpy.postOnAnimation(any()) }
+        verify(exactly = 0) { viewSpy.requestRender() }
+
+        // once the display frame arrives, render is requested
+        actions.single().run()
+        verify(exactly = 1) { viewSpy.requestRender() }
+    }
+
+    @Test
+    fun setCurlPos_whenNotAnimating_requestsRenderImmediately() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlGLSurfaceView(context)
+        val viewSpy = spyk(view)
+
+        every { viewSpy.postOnAnimation(any()) } just Runs
+        every { viewSpy.requestRender() } just Runs
+
+        viewSpy.setPrivateProperty("animate", false)
+        viewSpy.setPrivateProperty("curlState", CurlGLSurfaceView.CURL_RIGHT)
+
+        viewSpy.callPrivateFunc("setCurlPos", PointF(Float.NaN, 0.0f), PointF(1.0f, 1.0f), 1.0)
+
+        verify(exactly = 1) { viewSpy.requestRender() }
+        verify(exactly = 0) { viewSpy.postOnAnimation(any()) }
+    }
+
+    @Test
+    fun setCurlPos_whenAnimatingAndFiniteValues_postsRenderToNextDisplayFrame() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlGLSurfaceView(context)
+        val viewSpy = spyk(view)
+
+        every { viewSpy.postOnAnimation(any()) } just Runs
+        every { viewSpy.requestRender() } just Runs
+
+        viewSpy.setPrivateProperty("animate", true)
+        // no curl state, so values go straight to the curl mesh
+        viewSpy.callPrivateFunc("setCurlPos", PointF(10.0f, 10.0f), PointF(1.0f, 1.0f), 1.0)
+
+        verify(exactly = 1) { viewSpy.postOnAnimation(any()) }
+        verify(exactly = 0) { viewSpy.requestRender() }
+    }
+
+    @Test
+    @LooperMode(LooperMode.Mode.PAUSED)
+    fun observer_onDrawFrameWhenAnimationFinished_postsFinalRenderToNextDisplayFrame() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val view = CurlGLSurfaceView(activity)
+        activity.setContentView(view)
+
+        val looper = Shadows.shadowOf(Looper.getMainLooper())
+        looper.idle()
+
+        val observer: CurlRenderer.Observer? = view.getPrivateProperty("observer")
+        requireNotNull(observer)
+
+        view.animationDurationTime = 0
+        view.setPrivateProperty("animate", true)
+        view.setPrivateProperty("animationStartTime", System.nanoTime())
+
+        observer.onDrawFrame()
+
+        val animate: Boolean? = view.getPrivateProperty("animate")
+        requireNotNull(animate)
+        assertFalse(animate)
+
+        // a display frame callback has been scheduled to render the final frame
+        assertFalse(looper.isIdle)
+        looper.idle()
+    }
+
+    private fun checkMidAnimation(durationMillis: Int, fraction: Double) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = CurlGLSurfaceView(context)
+
+        val observer: CurlRenderer.Observer? = view.getPrivateProperty("observer")
+        requireNotNull(observer)
+
+        val source = PointF(0.0f, 0.0f)
+        val target = PointF(100.0f, 50.0f)
+
+        view.animationDurationTime = durationMillis
+        view.setPrivateProperty("animate", true)
+        view.setPrivateProperty("curlState", CurlGLSurfaceView.CURL_RIGHT)
+        view.setPrivateProperty("animationSource", source)
+        view.setPrivateProperty("animationTarget", target)
+        val elapsedNanos = (durationMillis * 1_000_000L * fraction).toLong()
+        view.setPrivateProperty("animationStartTime", System.nanoTime() - elapsedNanos)
+
+        observer.onDrawFrame()
+
+        val pos = pointerPosition(view)
+        assertTrue(pos.x.isFinite())
+        assertTrue(pos.y.isFinite())
+        assertTrue(pos.x >= source.x && pos.x <= target.x)
+
+        val animate: Boolean? = view.getPrivateProperty("animate")
+        requireNotNull(animate)
+        assertTrue(animate)
     }
 
     private companion object {

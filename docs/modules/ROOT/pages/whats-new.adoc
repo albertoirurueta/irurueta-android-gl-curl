@@ -2,10 +2,14 @@
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
-== Unreleased
+== 1.2.0
 
 * 🐛 The previous page now appears in the left margin immediately after a forward flip (fixed touch-up animation time
   units, overflow for long durations, zero duration, non-finite curl input and paced rendering of the final frame).
+* 🐛 Lifting the finger during a quick flick no longer makes the page jump: the touch-up animation starts from the
+  displayed curl position, and a gesture started while a curl is still finishing waits for it to end.
+* ⬆️ Updated `irurueta-android-glutils` to 1.2.0, Kotlin to 2.4.21, Android Gradle Plugin to 9.5.3, Gradle to 9.9.3,
+  Material to 1.14.0 and other dependencies.
 
 == 1.1.7
 

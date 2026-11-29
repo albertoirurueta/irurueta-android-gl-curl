@@ -23,8 +23,8 @@ android {
         applicationId = "com.irurueta.android.gl.curl.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.2.0-SNAPSHOT"
+        versionCode = 6
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
